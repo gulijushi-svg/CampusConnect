@@ -1521,9 +1521,35 @@ function checkpoint() {post('draft',{snapshot:snapshot()});}
 function textNode(tag,text,className) { const e=document.createElement(tag);e.textContent=text;if(className)e.className=className;return e; }
 function setText(id,value) {const e=byId(id);if(e.textContent!==value)e.textContent=value;}
 function setDisabled(element,value) {value=!!value;if(element.disabled!==value)element.disabled=value;}
+const ZZNU_SSID = 'ZZSFXY';
+const ZZNU_PORTAL_URL = 'http://10.36.8.80';
+let zznuAutoFilled = false;
+function isZznuSsid(value) {
+ return (value || '').trim().toUpperCase() === ZZNU_SSID;
+}
+function applyZznuPortalPreset(ssidValue, urlFieldId, serviceFieldId, forceReplace = false) {
+ if (!isZznuSsid(ssidValue)) return false;
+ const urlInput = byId(urlFieldId);
+ if (forceReplace || !urlInput.value.trim()) {
+  urlInput.value = ZZNU_PORTAL_URL;
+  if (serviceFieldId) byId(serviceFieldId).value = '';
+  return true;
+ }
+ return false;
+}
 function update(s) {
  state=s;automatic=!!s.automatic;
  const wired=!!s.wiredMode, connected=!!s.campusConnected, online=s.internetOnline===true;
+ if (!zznuAutoFilled && !wired && !dirty && !s.target && draftConnection === 'wifi' && !byId('ssid').value.trim() && !byId('portalUrl').value.trim() &&
+     (isZznuSsid(s.currentSsid) || (s.networks || []).some(n => isZznuSsid(n.ssid)))) {
+  zznuAutoFilled = true;
+  byId('ssid').value = ZZNU_SSID;
+  applyZznuPortalPreset(ZZNU_SSID, 'portalUrl', 'serviceOption', true);
+  setMode('open');
+  dirty = true;
+  connectionDrafts.wifi = currentDraft();
+  checkpoint();
+ }
  orbit.dataset.icon=wired?'network':'wifi';
  wireIcon.hidden=!wired;
  orbit.querySelector('.cc-signal-mark').hidden=wired;
@@ -1624,8 +1650,9 @@ function renderNetworks(s) {
      const button=textNode('button','设为目标','cc-button cc-secondary'),ssid=n.ssid;
      button.addEventListener('click',()=>{
        selectConnection('wifi');
-       if(byId('ssid').value!==ssid){byId('username').value='';byId('password').value='';byId('serviceOption').value='';}
-       byId('ssid').value=ssid;if(macDesktop){byId('mac-wifi-secret').value='';byId('mac-wifi-user').value='';}setMode(row.dataset.secure==='true'?'saved':'open');dirty=true;checkpoint();go('settings');
+       const changed = byId('ssid').value !== ssid;
+        if(changed){byId('username').value='';byId('password').value='';byId('serviceOption').value='';}
+        byId('ssid').value=ssid;applyZznuPortalPreset(ssid,'portalUrl','serviceOption',changed);if(macDesktop){byId('mac-wifi-secret').value='';byId('mac-wifi-user').value='';}setMode(row.dataset.secure==='true'?'saved':'open');dirty=true;checkpoint();go('settings');
      });row.append(button);
    }
    row.dataset.secure=String(!!n.secure);
@@ -1727,7 +1754,8 @@ byId('open-guide').addEventListener('click',()=>{
  showDialog(guide);
 });
 for(const button of guide.querySelectorAll('[data-close-system],[data-system-done]'))button.addEventListener('click',()=>guide.close());
-byId('backupSsid').addEventListener('input',()=>{backupDirty=true;renderBackupFields();});
+byId('ssid').addEventListener('input',()=>{applyZznuPortalPreset(byId('ssid').value,'portalUrl','serviceOption');});
+byId('backupSsid').addEventListener('input',()=>{applyZznuPortalPreset(byId('backupSsid').value,'backupPortalUrl','backupServiceOption');backupDirty=true;renderBackupFields();});
 byId('backup-card').addEventListener('input',()=>{backupDirty=true;renderBackupFields();});
 byId('wiredAuth').addEventListener('change',()=>{renderAuthenticationFields();dirty=true;checkpoint();});
 document.querySelectorAll('[data-connection]').forEach(e=>e.addEventListener('click',()=>selectConnection(e.dataset.connection)));
