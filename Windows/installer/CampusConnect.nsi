@@ -99,7 +99,8 @@ Var NoStartMenu
 !define MUI_TEXTCOLOR "152B46"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_RIGHT
-!define MUI_HEADERIMAGE_BITMAP "theme/header.bmp"
+; Windows makensis splits File paths on '\' only, so a slash is one filename.
+!define MUI_HEADERIMAGE_BITMAP "theme\header.bmp"
 !define MUI_CUSTOMFUNCTION_GUIINIT ApplySetupPalette
 !define MUI_CUSTOMFUNCTION_UNGUIINIT un.ApplySetupPalette
 !if "${RUNTIME}" == "win-arm64"
@@ -124,7 +125,8 @@ Page custom ShowFinish FinishSetup
 UninstPage custom un.DataPage un.DataPageLeave
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ApplyWizardButtons
 !insertmacro MUI_UNPAGE_INSTFILES
-!define MUI_UNWELCOMEFINISHPAGE_BITMAP "theme/welcome.bmp"
+; Same Windows File-path rule as the header bitmap above.
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "theme\welcome.bmp"
 !define MUI_FINISHPAGE_TITLE "卸载完成"
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ApplyWizardButtons
 !insertmacro MUI_UNPAGE_FINISH
@@ -195,22 +197,29 @@ Function .onInit
   ${EndIf}
   Call ConfigureGlassOptions
   IfSilent check_silent
-  !ifdef SETUP_UI
-    InitPluginsDir
-    SetOutPath "$PLUGINSDIR"
-    File /oname=CampusConnect.Setup.exe "${SETUP_UI}"
+  ; /NATIVE keeps the classic wizard for the installer smoke test.
+  ; A normal interactive launch uses the glass setup window instead.
+  ClearErrors
+  ${GetOptions} $SetupParameters "/NATIVE" $1
+  ${If} ${Errors}
     ClearErrors
-    ExecWait '$\"$PLUGINSDIR\CampusConnect.Setup.exe$\" $\"$EXEPATH$\" \
-      ${VERSION} ${RUNTIME} ${SIZE_KB}' $0
-    IfErrors native_wizard
-    ${If} $0 == 0
-    ${OrIf} $0 == 3010
-      SetErrorLevel $0
-      Quit
-    ${EndIf}
-    native_wizard:
-    SetOutPath "$INSTDIR"
-  !endif
+    !ifdef SETUP_UI
+      InitPluginsDir
+      SetOutPath "$PLUGINSDIR"
+      File /oname=CampusConnect.Setup.exe "${SETUP_UI}"
+      ClearErrors
+      ExecWait '$\"$PLUGINSDIR\CampusConnect.Setup.exe$\" $\"$EXEPATH$\" \
+        ${VERSION} ${RUNTIME} ${SIZE_KB}' $0
+      IfErrors native_wizard
+      ${If} $0 == 0
+      ${OrIf} $0 == 3010
+        SetErrorLevel $0
+        Quit
+      ${EndIf}
+      native_wizard:
+      SetOutPath "$INSTDIR"
+    !endif
+  ${EndIf}
   Return
   check_silent:
   Call CheckRunning

@@ -121,6 +121,7 @@ internal static class BrowserRedirectTests
                 await Until(() => Task.FromResult(confirmed == 1), TimeSpan.FromSeconds(15));
                 expect(server.SrunRecords.SequenceEqual(new[] { "[\"fixture-user\",\"fixture-secret\",\"?ac_id=live\"]" }),
                     "SRun Pro offline status redirects back to its account form, preserves the live query and submits once");
+                await Until(() => Task.FromResult(portal.Address == srunResult && !portal.RequiresInteraction && portal.CurrentProblem is null), TimeSpan.FromSeconds(15));
                 expect(portal.Address == srunResult && !portal.RequiresInteraction && portal.CurrentProblem is null,
                     "SRun Pro delayed live usage fields confirm authentication on the result page");
 

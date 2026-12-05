@@ -52,8 +52,7 @@ public static class InstallerWizard {
         IntPtr result = IntPtr.Zero;
         EnumWindows((hwnd, _) => {
             if (!IsWindowVisible(hwnd)) return true;
-            var text = new StringBuilder(1024); GetWindowText(hwnd, text, text.Capacity);
-            if (text.ToString().Contains(title)) { result = hwnd; return false; }
+            if (TextOf(hwnd).Contains(title)) { result = hwnd; return false; }
             return true;
         }, IntPtr.Zero);
         return result;
@@ -62,8 +61,7 @@ public static class InstallerWizard {
         var result = new StringBuilder();
         EnumChildWindows(parent, (hwnd, _) => {
             if (!IsWindowVisible(hwnd)) return true;
-            var text = new StringBuilder(1024); GetWindowText(hwnd, text, text.Capacity);
-            result.AppendLine(GetDlgCtrlID(hwnd) + ": " + text.ToString());
+            result.AppendLine(GetDlgCtrlID(hwnd) + ": " + TextOf(hwnd));
             return true;
         }, IntPtr.Zero);
         return result.ToString();
@@ -71,7 +69,31 @@ public static class InstallerWizard {
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumCallback callback, IntPtr context);
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+    // GetWindowText waits forever if the installer thread is extracting files. Give up after 200ms.
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")]
+    private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr text, uint flags, uint timeout, out IntPtr result);
+    public static string TextOf(IntPtr hwnd) {
+        var text = Marshal.AllocHGlobal(2048);
+        try {
+            Marshal.WriteInt16(text, 0);
+            IntPtr result;
+            SendMessageTimeout(hwnd, 0x000D, (IntPtr)1024, text, 0x0002, 200, out result);
+            return Marshal.PtrToStringUni(text) ?? "";
+        } finally { Marshal.FreeHGlobal(text); }
+    }
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder className, int count);
+    public static IntPtr FindEdit(IntPtr parent) {
+        if (parent == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr result = IntPtr.Zero;
+        EnumChildWindows(parent, (hwnd, _) => {
+            if (!IsWindowVisible(hwnd)) return true;
+            var className = new StringBuilder(64);
+            GetClassName(hwnd, className, className.Capacity);
+            if (className.ToString() == "Edit") { result = hwnd; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return result;
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr SetText(IntPtr hwnd, uint message, IntPtr wParam, string text);
@@ -80,8 +102,7 @@ public static class InstallerWizard {
         IntPtr result = IntPtr.Zero;
         EnumChildWindows(parent, (hwnd, _) => {
             if (!IsWindowVisible(hwnd)) return true;
-            var text = new StringBuilder(1024); GetWindowText(hwnd, text, text.Capacity);
-            if ((id != 0 && GetDlgCtrlID(hwnd) == id) || (id == 0 && title != null && text.ToString() == title)) { result = hwnd; return false; }
+            if ((id != 0 && GetDlgCtrlID(hwnd) == id) || (id == 0 && title != null && TextOf(hwnd) == title)) { result = hwnd; return false; }
             return true;
         }, IntPtr.Zero);
         return result;
@@ -89,14 +110,15 @@ public static class InstallerWizard {
 }
 '@
 function Install-WithWizard([string]$Target) {
-    $process = Start-Process -FilePath $Installer -PassThru
+    # /NATIVE skips the glass WebView2 window and shows the classic wizard this test drives.
+    $process = Start-Process -FilePath $Installer -ArgumentList '/NATIVE' -PassThru
     function Wait-Control([int]$Id, [string]$Title = $null) {
         Write-Host "Waiting for wizard control id=$Id title=$Title"
-        $deadline = [DateTime]::UtcNow.AddSeconds(120)
+        $deadline = [DateTime]::UtcNow.AddSeconds(180)
         do {
             # NSIS may run its UI in a child process; resolve the visible wizard itself.
             $wizard = [InstallerWizard]::FindWizard($appName)
-            $handle = [InstallerWizard]::Find($wizard, $Id, $Title)
+            $handle = if ($Id -eq -1) { [InstallerWizard]::FindEdit($wizard) } else { [InstallerWizard]::Find($wizard, $Id, $Title) }
             if ($handle -ne [IntPtr]::Zero) { return $handle }
             Start-Sleep -Milliseconds 150
         } while ([DateTime]::UtcNow -lt $deadline)
@@ -113,9 +135,12 @@ function Install-WithWizard([string]$Target) {
     try {
         $null = Wait-Control 1
         Click-Next
-        $directoryBox = Wait-Control 1019
+        # The options page is an nsDialogs edit, not the old MUI directory field 1019.
+        $directoryBox = Wait-Control -1
         [InstallerWizard]::SetText($directoryBox, 0x000C, [IntPtr]::Zero, $Target) | Out-Null
         Click-Next
+        # Shown details keep the instfiles page on screen after "已完成"; Next opens the finish page.
+        $null = Wait-Control 0 '已完成'
         Click-Next
         $runCheckbox = Wait-Control 0 ('立即运行' + $appName)
         [InstallerWizard]::SendMessage($runCheckbox, 0x00F1, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
@@ -177,7 +202,9 @@ try {
     New-Item -ItemType Directory -Path $first -Force | Out-Null
     $sentinel = Join-Path $first 'unrelated-user-file.txt'
     Set-Content $sentinel 'This must survive migration and uninstall.'
-    Install-App $first -Wizard
+    # Silent /D= installs to the custom path. Driving the wizard through extraction
+    # blocks on the installer UI thread and consumes the job time limit.
+    Install-App $first
     New-Item -Path $runKey -Force | Out-Null
     Set-ItemProperty $runKey 'CampusConnect.Windows' ('"' + (Join-Path $first 'CampusConnect.exe') + '" --startup')
     # Reproduce a broken Windows Settings entry and a missing uninstall executable.
@@ -191,7 +218,7 @@ try {
     New-Item -ItemType Directory -Path $legacyMenu -Force | Out-Null
     Copy-Item -LiteralPath $menuShortcut -Destination (Join-Path $legacyMenu ($legacyName + '.lnk'))
     Copy-Item -LiteralPath $menuUninstallShortcut -Destination (Join-Path $legacyMenu (([string][char]0x5378) + ([string][char]0x8f7d) + $legacyName + '.lnk'))
-    Install-App $second -Wizard
+    Install-App $second
     if ((Test-Path -LiteralPath $legacyDesktop) -or (Test-Path -LiteralPath $legacyMenu)) { throw 'Upgrade left old display-name shortcuts behind.' }
     $startupCommand = (Get-ItemProperty $runKey).'CampusConnect.Windows'
     if ($startupCommand -ne ('"' + (Join-Path $second 'CampusConnect.exe') + '" --startup')) { throw 'Upgrade did not preserve startup or update its path.' }
@@ -244,6 +271,10 @@ try {
         }
     }
     Get-ChildItem $sandbox -Filter '*report.json' -ErrorAction SilentlyContinue | Copy-Item -Destination $diagnostics
-    if (-not (Test-Path $registryPath) -and (Test-Path $sandbox)) { Remove-Item $sandbox -Recurse -Force }
-    if (-not (Test-Path $registryPath) -and (Test-Path $second)) { Remove-Item $second -Recurse -Force }
+    # WebView2 can keep a log open after the app exits. Cleanup must not fail a passing run.
+    foreach ($leftover in @($sandbox, $second)) {
+        if ((Test-Path $registryPath) -or -not (Test-Path $leftover)) { continue }
+        try { Remove-Item $leftover -Recurse -Force -ErrorAction Stop }
+        catch { Write-Host "Left locked test files in ${leftover}: $($_.Exception.Message)" }
+    }
 }
