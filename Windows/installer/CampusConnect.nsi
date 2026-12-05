@@ -197,22 +197,29 @@ Function .onInit
   ${EndIf}
   Call ConfigureGlassOptions
   IfSilent check_silent
-  !ifdef SETUP_UI
-    InitPluginsDir
-    SetOutPath "$PLUGINSDIR"
-    File /oname=CampusConnect.Setup.exe "${SETUP_UI}"
+  ; /NATIVE keeps the classic wizard for the installer smoke test.
+  ; A normal interactive launch uses the glass setup window instead.
+  ClearErrors
+  ${GetOptions} $SetupParameters "/NATIVE" $1
+  ${If} ${Errors}
     ClearErrors
-    ExecWait '$\"$PLUGINSDIR\CampusConnect.Setup.exe$\" $\"$EXEPATH$\" \
-      ${VERSION} ${RUNTIME} ${SIZE_KB}' $0
-    IfErrors native_wizard
-    ${If} $0 == 0
-    ${OrIf} $0 == 3010
-      SetErrorLevel $0
-      Quit
-    ${EndIf}
-    native_wizard:
-    SetOutPath "$INSTDIR"
-  !endif
+    !ifdef SETUP_UI
+      InitPluginsDir
+      SetOutPath "$PLUGINSDIR"
+      File /oname=CampusConnect.Setup.exe "${SETUP_UI}"
+      ClearErrors
+      ExecWait '$\"$PLUGINSDIR\CampusConnect.Setup.exe$\" $\"$EXEPATH$\" \
+        ${VERSION} ${RUNTIME} ${SIZE_KB}' $0
+      IfErrors native_wizard
+      ${If} $0 == 0
+      ${OrIf} $0 == 3010
+        SetErrorLevel $0
+        Quit
+      ${EndIf}
+      native_wizard:
+      SetOutPath "$INSTDIR"
+    !endif
+  ${EndIf}
   Return
   check_silent:
   Call CheckRunning

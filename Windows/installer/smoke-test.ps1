@@ -72,6 +72,19 @@ public static class InstallerWizard {
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder className, int count);
+    public static IntPtr FindEdit(IntPtr parent) {
+        if (parent == IntPtr.Zero) return IntPtr.Zero;
+        IntPtr result = IntPtr.Zero;
+        EnumChildWindows(parent, (hwnd, _) => {
+            if (!IsWindowVisible(hwnd)) return true;
+            var className = new StringBuilder(64);
+            GetClassName(hwnd, className, className.Capacity);
+            if (className.ToString() == "Edit") { result = hwnd; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return result;
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)] public static extern IntPtr SetText(IntPtr hwnd, uint message, IntPtr wParam, string text);
@@ -89,14 +102,15 @@ public static class InstallerWizard {
 }
 '@
 function Install-WithWizard([string]$Target) {
-    $process = Start-Process -FilePath $Installer -PassThru
+    # /NATIVE skips the glass WebView2 window and shows the classic wizard this test drives.
+    $process = Start-Process -FilePath $Installer -ArgumentList '/NATIVE' -PassThru
     function Wait-Control([int]$Id, [string]$Title = $null) {
         Write-Host "Waiting for wizard control id=$Id title=$Title"
         $deadline = [DateTime]::UtcNow.AddSeconds(120)
         do {
             # NSIS may run its UI in a child process; resolve the visible wizard itself.
             $wizard = [InstallerWizard]::FindWizard($appName)
-            $handle = [InstallerWizard]::Find($wizard, $Id, $Title)
+            $handle = if ($Id -eq -1) { [InstallerWizard]::FindEdit($wizard) } else { [InstallerWizard]::Find($wizard, $Id, $Title) }
             if ($handle -ne [IntPtr]::Zero) { return $handle }
             Start-Sleep -Milliseconds 150
         } while ([DateTime]::UtcNow -lt $deadline)
@@ -113,9 +127,9 @@ function Install-WithWizard([string]$Target) {
     try {
         $null = Wait-Control 1
         Click-Next
-        $directoryBox = Wait-Control 1019
+        # The options page is an nsDialogs edit, not the old MUI directory field 1019.
+        $directoryBox = Wait-Control -1
         [InstallerWizard]::SetText($directoryBox, 0x000C, [IntPtr]::Zero, $Target) | Out-Null
-        Click-Next
         Click-Next
         $runCheckbox = Wait-Control 0 ('立即运行' + $appName)
         [InstallerWizard]::SendMessage($runCheckbox, 0x00F1, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
