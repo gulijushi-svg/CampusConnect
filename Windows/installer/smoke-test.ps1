@@ -131,6 +131,9 @@ function Install-WithWizard([string]$Target) {
         $directoryBox = Wait-Control -1
         [InstallerWizard]::SetText($directoryBox, 0x000C, [IntPtr]::Zero, $Target) | Out-Null
         Click-Next
+        # Shown details keep the instfiles page on screen after "已完成"; Next opens the finish page.
+        $null = Wait-Control 0 '已完成'
+        Click-Next
         $runCheckbox = Wait-Control 0 ('立即运行' + $appName)
         [InstallerWizard]::SendMessage($runCheckbox, 0x00F1, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
         Click-Next
