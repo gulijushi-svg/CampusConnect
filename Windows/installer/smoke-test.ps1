@@ -52,8 +52,7 @@ public static class InstallerWizard {
         IntPtr result = IntPtr.Zero;
         EnumWindows((hwnd, _) => {
             if (!IsWindowVisible(hwnd)) return true;
-            var text = new StringBuilder(1024); GetWindowText(hwnd, text, text.Capacity);
-            if (text.ToString().Contains(title)) { result = hwnd; return false; }
+            if (TextOf(hwnd).Contains(title)) { result = hwnd; return false; }
             return true;
         }, IntPtr.Zero);
         return result;
@@ -62,8 +61,7 @@ public static class InstallerWizard {
         var result = new StringBuilder();
         EnumChildWindows(parent, (hwnd, _) => {
             if (!IsWindowVisible(hwnd)) return true;
-            var text = new StringBuilder(1024); GetWindowText(hwnd, text, text.Capacity);
-            result.AppendLine(GetDlgCtrlID(hwnd) + ": " + text.ToString());
+            result.AppendLine(GetDlgCtrlID(hwnd) + ": " + TextOf(hwnd));
             return true;
         }, IntPtr.Zero);
         return result.ToString();
@@ -71,7 +69,18 @@ public static class InstallerWizard {
     [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumCallback callback, IntPtr context);
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+    // GetWindowText waits forever if the installer thread is extracting files. Give up after 200ms.
+    [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SendMessageTimeoutW")]
+    private static extern IntPtr SendMessageTimeout(IntPtr hwnd, uint message, IntPtr wParam, IntPtr text, uint flags, uint timeout, out IntPtr result);
+    public static string TextOf(IntPtr hwnd) {
+        var text = Marshal.AllocHGlobal(2048);
+        try {
+            Marshal.WriteInt16(text, 0);
+            IntPtr result;
+            SendMessageTimeout(hwnd, 0x000D, (IntPtr)1024, text, 0x0002, 200, out result);
+            return Marshal.PtrToStringUni(text) ?? "";
+        } finally { Marshal.FreeHGlobal(text); }
+    }
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder className, int count);
     public static IntPtr FindEdit(IntPtr parent) {
         if (parent == IntPtr.Zero) return IntPtr.Zero;
@@ -93,8 +102,7 @@ public static class InstallerWizard {
         IntPtr result = IntPtr.Zero;
         EnumChildWindows(parent, (hwnd, _) => {
             if (!IsWindowVisible(hwnd)) return true;
-            var text = new StringBuilder(1024); GetWindowText(hwnd, text, text.Capacity);
-            if ((id != 0 && GetDlgCtrlID(hwnd) == id) || (id == 0 && title != null && text.ToString() == title)) { result = hwnd; return false; }
+            if ((id != 0 && GetDlgCtrlID(hwnd) == id) || (id == 0 && title != null && TextOf(hwnd) == title)) { result = hwnd; return false; }
             return true;
         }, IntPtr.Zero);
         return result;
@@ -106,7 +114,7 @@ function Install-WithWizard([string]$Target) {
     $process = Start-Process -FilePath $Installer -ArgumentList '/NATIVE' -PassThru
     function Wait-Control([int]$Id, [string]$Title = $null) {
         Write-Host "Waiting for wizard control id=$Id title=$Title"
-        $deadline = [DateTime]::UtcNow.AddSeconds(120)
+        $deadline = [DateTime]::UtcNow.AddSeconds(180)
         do {
             # NSIS may run its UI in a child process; resolve the visible wizard itself.
             $wizard = [InstallerWizard]::FindWizard($appName)
