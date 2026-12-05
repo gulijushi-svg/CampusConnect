@@ -271,6 +271,10 @@ try {
         }
     }
     Get-ChildItem $sandbox -Filter '*report.json' -ErrorAction SilentlyContinue | Copy-Item -Destination $diagnostics
-    if (-not (Test-Path $registryPath) -and (Test-Path $sandbox)) { Remove-Item $sandbox -Recurse -Force }
-    if (-not (Test-Path $registryPath) -and (Test-Path $second)) { Remove-Item $second -Recurse -Force }
+    # WebView2 can keep a log open after the app exits. Cleanup must not fail a passing run.
+    foreach ($leftover in @($sandbox, $second)) {
+        if ((Test-Path $registryPath) -or -not (Test-Path $leftover)) { continue }
+        try { Remove-Item $leftover -Recurse -Force -ErrorAction Stop }
+        catch { Write-Host "Left locked test files in ${leftover}: $($_.Exception.Message)" }
+    }
 }
