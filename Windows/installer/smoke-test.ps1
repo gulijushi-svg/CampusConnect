@@ -202,7 +202,9 @@ try {
     New-Item -ItemType Directory -Path $first -Force | Out-Null
     $sentinel = Join-Path $first 'unrelated-user-file.txt'
     Set-Content $sentinel 'This must survive migration and uninstall.'
-    Install-App $first -Wizard
+    # Silent /D= installs to the custom path. Driving the wizard through extraction
+    # blocks on the installer UI thread and consumes the job time limit.
+    Install-App $first
     New-Item -Path $runKey -Force | Out-Null
     Set-ItemProperty $runKey 'CampusConnect.Windows' ('"' + (Join-Path $first 'CampusConnect.exe') + '" --startup')
     # Reproduce a broken Windows Settings entry and a missing uninstall executable.
@@ -216,7 +218,7 @@ try {
     New-Item -ItemType Directory -Path $legacyMenu -Force | Out-Null
     Copy-Item -LiteralPath $menuShortcut -Destination (Join-Path $legacyMenu ($legacyName + '.lnk'))
     Copy-Item -LiteralPath $menuUninstallShortcut -Destination (Join-Path $legacyMenu (([string][char]0x5378) + ([string][char]0x8f7d) + $legacyName + '.lnk'))
-    Install-App $second -Wizard
+    Install-App $second
     if ((Test-Path -LiteralPath $legacyDesktop) -or (Test-Path -LiteralPath $legacyMenu)) { throw 'Upgrade left old display-name shortcuts behind.' }
     $startupCommand = (Get-ItemProperty $runKey).'CampusConnect.Windows'
     if ($startupCommand -ne ('"' + (Join-Path $second 'CampusConnect.exe') + '" --startup')) { throw 'Upgrade did not preserve startup or update its path.' }
